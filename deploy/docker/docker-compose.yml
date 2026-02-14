@@ -1,0 +1,207 @@
+version: "3.8"
+
+services:
+  # ============================================================
+  # INFRASTRUCTURE
+  # ============================================================
+
+  redpanda:
+    image: redpandadata/redpanda:v23.3.5
+    command:
+      - redpanda start
+      - --smp 1
+      - --memory 512M
+      - --overprovisioned
+      - --kafka-addr PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr PLAINTEXT://redpanda:9092
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redpanda-init:
+    image: redpandadata/redpanda:v23.3.5
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        rpk topic create logs.raw --brokers redpanda:9092 -p 6 -r 1 &&
+        rpk topic create logs.normalized --brokers redpanda:9092 -p 6 -r 1 &&
+        rpk topic create logs.enriched --brokers redpanda:9092 -p 6 -r 1 &&
+        echo "Topics created successfully"
+
+  opensearch:
+    image: opensearchproject/opensearch:2.12.0
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -q '\"status\":\"green\\|yellow\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:v1.7.4
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/localhost/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ============================================================
+  # GO SERVICES
+  # ============================================================
+
+  ingest:
+    build:
+      context: ../../
+      dockerfile: deploy/docker/Dockerfile.go
+      args:
+        SERVICE: ingest
+    ports:
+      - "8080:8080"
+    environment:
+      - KAFKA_BROKERS=redpanda:9092
+      - SERVER_PORT=8080
+      - BACKPRESSURE_MAX_PENDING=50000
+      - MAX_BATCH_SIZE=1000
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+
+  normalizer:
+    build:
+      context: ../../
+      dockerfile: deploy/docker/Dockerfile.go
+      args:
+        SERVICE: normalizer
+    environment:
+      - KAFKA_BROKERS=redpanda:9092
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+
+  aggregator:
+    build:
+      context: ../../
+      dockerfile: deploy/docker/Dockerfile.go
+      args:
+        SERVICE: aggregator
+    environment:
+      - KAFKA_BROKERS=redpanda:9092
+      - OPENSEARCH_URL=http://opensearch:9200
+      - OPENSEARCH_USER=admin
+      - OPENSEARCH_PASS=admin
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6334
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../../
+      dockerfile: deploy/docker/Dockerfile.go
+      args:
+        SERVICE: api
+    ports:
+      - "8090:8090"
+    environment:
+      - API_PORT=8090
+      - OPENSEARCH_URL=http://opensearch:9200
+      - OPENSEARCH_USER=admin
+      - OPENSEARCH_PASS=admin
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6334
+      - EMBEDDING_SERVICE_URL=http://embedding:8081
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ============================================================
+  # PYTHON AI SERVICES
+  # ============================================================
+
+  embedding:
+    build:
+      context: ../../
+      dockerfile: deploy/docker/Dockerfile.python
+      args:
+        SERVICE: embedding
+    ports:
+      - "8081:8081"
+    environment:
+      - KAFKA_BROKERS=redpanda:9092
+      - REDIS_ADDR=redis
+      - REDIS_PORT=6379
+      - EMBEDDING_PORT=8081
+      - EMBEDDING_MODEL=all-MiniLM-L6-v2
+      - EMBEDDING_BATCH_SIZE=64
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  anomaly:
+    build:
+      context: ../../
+      dockerfile: deploy/docker/Dockerfile.python
+      args:
+        SERVICE: anomaly
+    ports:
+      - "8082:8082"
+    environment:
+      - KAFKA_BROKERS=redpanda:9092
+      - ANOMALY_PORT=8082
+      - ANOMALY_THRESHOLD=0.7
+      - ANOMALY_WINDOW_SIZE=1000
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  opensearch-data:
+  qdrant-data:

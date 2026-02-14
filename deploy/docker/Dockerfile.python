@@ -1,0 +1,20 @@
+# Python AI services
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install dependencies first for layer caching
+COPY ai-services/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Pre-download the embedding model at build time
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
+
+COPY ai-services/ ./ai-services/
+
+ARG SERVICE
+ENV SERVICE_MODULE=${SERVICE}
+
+EXPOSE 8081 8082
+
+CMD ["sh", "-c", "python ai-services/${SERVICE_MODULE}/service.py"]
