@@ -114,6 +114,13 @@ func (p *Producer) defaultSend(topic string, key, value []byte) error {
 	return nil
 }
 
+// SetSendFn replaces the underlying send function. Intended for testing only.
+func (p *Producer) SetSendFn(fn func(topic string, key, value []byte) error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sendFn = fn
+}
+
 // Flush waits for all in-flight messages to be delivered.
 func (p *Producer) Flush(timeoutMs int) {
 	p.logger.Info("flushing producer", zap.Int("timeout_ms", timeoutMs))

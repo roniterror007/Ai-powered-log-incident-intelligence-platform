@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  test:
+    name: Build & Test (Go)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Verify dependencies
+        run: go mod verify
+
+      - name: Build all packages
+        run: go build ./...
+
+      - name: Run unit tests with race detector
+        run: go test -race -count=1 -timeout=120s ./...
+
+      - name: Run tests with coverage
+        run: |
+          go test -coverprofile=coverage.out -covermode=atomic \
+            ./internal/normalization/... \
+            ./internal/ingestion/... \
+            ./internal/aggregation/... \
+            ./internal/health/... \
+            ./internal/models/... \
+            ./internal/kafka/... \
+            ./internal/vectordb/... \
+            ./pkg/backpressure/... \
+            ./pkg/circuitbreaker/...
+
+      - name: Report coverage
+        run: go tool cover -func=coverage.out
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.out
+          retention-days: 7
+
+  lint:
+    name: Lint (Go)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run go vet
+        run: go vet ./...
+
+  python-test:
+    name: Test (Python AI Services)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ai-services/requirements.txt
+
+      - name: Install dependencies
+        working-directory: ai-services
+        run: pip install -r requirements.txt
+
+      - name: Run Python tests
+        working-directory: ai-services
+        run: |
+          if [ -d tests ]; then
+            python -m pytest tests/ -v --timeout=60
+          else
+            echo "No Python tests directory found — skipping"
+          fi
