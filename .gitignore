@@ -1,0 +1,17 @@
+# Build artifacts
+*.out
+*.test
+dist/
+bin/
+
+# Coverage reports
+coverage.out
+coverage.html
+
+# Go build cache
+/vendor/
+
+# IDE / OS
+.DS_Store
+.idea/
+*.swp
