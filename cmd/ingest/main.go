@@ -14,6 +14,7 @@ import (
 	"github.com/ronit/log-intel/config"
 	"github.com/ronit/log-intel/internal/ingestion"
 	"github.com/ronit/log-intel/internal/kafka"
+	"github.com/ronit/log-intel/internal/search"
 	"github.com/ronit/log-intel/pkg/backpressure"
 )
 
@@ -37,8 +38,28 @@ func main() {
 	// --- Backpressure Controller ---
 	bp := backpressure.New(cfg.Server.BackpressureMax, 100*time.Millisecond)
 
+	// --- OpenSearch (best-effort local indexing fallback) ---
+	var osClient *search.Client
+	osClient, err = search.NewClient(
+		cfg.OpenSearch.Addresses,
+		cfg.OpenSearch.Username,
+		cfg.OpenSearch.Password,
+		cfg.OpenSearch.Index,
+		logger,
+	)
+	if err != nil {
+		logger.Warn("failed to create opensearch client; continuing without direct indexing", zap.Error(err))
+		osClient = nil
+	} else {
+		idxCtx, idxCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := osClient.EnsureIndex(idxCtx); err != nil {
+			logger.Warn("failed to ensure opensearch index", zap.Error(err))
+		}
+		idxCancel()
+	}
+
 	// --- HTTP Handler ---
-	handler := ingestion.NewHandler(producer, bp, cfg.Kafka.RawTopic, cfg.Server.MaxBatchSize, logger)
+	handler := ingestion.NewHandler(producer, bp, cfg.Kafka.RawTopic, cfg.Kafka.EnrichedTopic, cfg.Server.MaxBatchSize, osClient, logger)
 
 	// --- Router ---
 	gin.SetMode(gin.ReleaseMode)

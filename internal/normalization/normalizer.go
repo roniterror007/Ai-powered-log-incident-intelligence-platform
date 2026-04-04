@@ -30,7 +30,7 @@ func New() *Normalizer {
 			// UUIDs: a]b1c2d3-e4f5-6789-abcd-ef0123456789 → <UUID>
 			{regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`), "<UUID>"},
 			// ISO timestamps: 2024-01-15T10:23:45.123Z → <TIMESTAMP>
-			{regexp.MustCompile(`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[\.\d]*[Z]?`), "<TIMESTAMP>"},
+			{regexp.MustCompile(`\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}[\.\d]*[z]?`), "<TIMESTAMP>"},
 			// Date only: 2024-01-15 → <DATE>
 			{regexp.MustCompile(`\d{4}-\d{2}-\d{2}`), "<DATE>"},
 			// IP addresses: 192.168.1.50 → <IP>
@@ -42,8 +42,10 @@ func New() *Normalizer {
 			{regexp.MustCompile(`\[req-[^\]]+\]`), "<REQ_ID>"},
 			// Port numbers after colon: :5432 → :<PORT>
 			{regexp.MustCompile(`:\d{2,5}(?:\s|$|/)`), ":<PORT> "},
-			// Numbers (4+ digits, likely IDs or measurements): 30000 → <NUM>
-			{regexp.MustCompile(`\b\d{4,}\b`), "<NUM>"},
+			// Numeric measurements with units: 30000ms → <NUM>ms
+			{regexp.MustCompile(`\b(\d+)(ms|s|m|h)\b`), "<NUM>$2"},
+			// Standalone numbers: 30000 or 5 → <NUM>
+			{regexp.MustCompile(`\b\d+\b`), "<NUM>"},
 			// File paths
 			{regexp.MustCompile(`(/[a-zA-Z0-9._-]+){3,}`), "<PATH>"},
 			// Quoted strings (preserve structure, remove specifics)

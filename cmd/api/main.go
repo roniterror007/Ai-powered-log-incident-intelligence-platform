@@ -44,6 +44,12 @@ func main() {
 		logger.Fatal("failed to create opensearch client", zap.Error(err))
 	}
 
+	idxCtx, idxCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := osClient.EnsureIndex(idxCtx); err != nil {
+		logger.Warn("failed to ensure opensearch index", zap.Error(err))
+	}
+	idxCancel()
+
 	// --- Vector Store ---
 	vs, err := vectordb.NewVectorStore(
 		cfg.Qdrant.Host, cfg.Qdrant.Port, cfg.Qdrant.VectorSize,
@@ -141,12 +147,40 @@ func main() {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "vector search failed"})
 				return
 			}
+			if len(results) == 0 {
+				fallback, err := osClient.Search(c.Request.Context(), models.QueryRequest{
+					Query:    req.Text,
+					Services: req.Services,
+					Limit:    topK,
+				})
+				if err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "search failed"})
+					return
+				}
+				c.JSON(http.StatusOK, gin.H{
+					"results":  fallback,
+					"count":    len(fallback),
+					"fallback": "keyword_search",
+				})
+				return
+			}
 			c.JSON(http.StatusOK, gin.H{"results": results, "count": len(results)})
 		})
 
 		// Incidents
 		api.GET("/incidents", func(c *gin.Context) {
-			incidents := clusterer.GetActiveIncidents()
+			logs, err := osClient.Search(c.Request.Context(), models.QueryRequest{
+				Query: "",
+				Limit: 500,
+			})
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch logs for incidents"})
+				return
+			}
+
+			tempClusterer := aggregation.NewClusterer(vs, aggregation.DefaultClustererConfig(), logger)
+			tempClusterer.ClusterLogs(c.Request.Context(), logs)
+			incidents := tempClusterer.GetActiveIncidents()
 			c.JSON(http.StatusOK, gin.H{"incidents": incidents, "count": len(incidents)})
 		})
 

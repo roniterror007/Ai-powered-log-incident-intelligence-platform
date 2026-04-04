@@ -1,0 +1,50 @@
+### Send a log batch to the ingest service
+POST http://localhost:8080/api/v1/logs
+Content-Type: application/json
+
+{
+  "logs": [
+    {
+      "timestamp": "2026-04-04T08:00:00Z",
+      "service": "payment",
+      "severity": "ERROR",
+      "message": "Database connection timeout",
+      "trace_id": "t1",
+      "host": "node-1"
+    },
+    {
+      "timestamp": "2026-04-04T08:00:02Z",
+      "service": "payment",
+      "severity": "ERROR",
+      "message": "DB connection timed out-",
+      "trace_id": "t2",
+      "host": "node-2"
+    }
+  ]
+}
+
+### Check service health
+GET http://localhost:8080/health
+
+### Check incidents count
+GET http://localhost:8090/api/v1/incidents
+
+
+### Full-text search
+POST http://localhost:8090/api/v1/search
+Content-Type: application/json
+
+{
+  "query": "database timeout",
+  "severity": "error",
+  "limit": 10
+}
+
+### Semantic search
+POST http://localhost:8090/api/v1/search/semantic
+Content-Type: application/json
+
+{
+  "text": "database connection problem",
+  "top_k": 5
+}

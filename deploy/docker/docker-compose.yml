@@ -83,7 +83,7 @@ services:
   ingest:
     build:
       context: ../../
-      dockerfile: deploy/docker/Dockerfile.go
+      dockerfile: deploy/docker/Dockerfile
       args:
         SERVICE: ingest
     ports:
@@ -93,6 +93,9 @@ services:
       - SERVER_PORT=8080
       - BACKPRESSURE_MAX_PENDING=50000
       - MAX_BATCH_SIZE=1000
+      - OPENSEARCH_URL=http://opensearch:9200
+      - OPENSEARCH_USER=admin
+      - OPENSEARCH_PASS=admin
     depends_on:
       redpanda:
         condition: service_healthy
@@ -101,7 +104,7 @@ services:
   normalizer:
     build:
       context: ../../
-      dockerfile: deploy/docker/Dockerfile.go
+      dockerfile: deploy/docker/Dockerfile
       args:
         SERVICE: normalizer
     environment:
@@ -116,7 +119,7 @@ services:
   aggregator:
     build:
       context: ../../
-      dockerfile: deploy/docker/Dockerfile.go
+      dockerfile: deploy/docker/Dockerfile
       args:
         SERVICE: aggregator
     environment:
@@ -138,7 +141,7 @@ services:
   api:
     build:
       context: ../../
-      dockerfile: deploy/docker/Dockerfile.go
+      dockerfile: deploy/docker/Dockerfile
       args:
         SERVICE: api
     ports:

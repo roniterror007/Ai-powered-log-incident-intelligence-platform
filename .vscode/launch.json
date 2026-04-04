@@ -1,0 +1,30 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Ingest Service",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/ingest",
+      "env": {
+        "KAFKA_BROKERS": "localhost:9092",
+        "SERVER_PORT": "8085",
+        "BACKPRESSURE_MAX_PENDING": "50000"
+      },
+      "args": [],
+      "showLog": true
+    },
+    {
+      "name": "Normalizer Service",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/normalizer",
+      "env": {
+        "KAFKA_BROKERS": "localhost:9092"
+      },
+      "showLog": true
+    }
+  ]
+}

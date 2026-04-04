@@ -259,6 +259,60 @@ curl -X POST http://localhost:8080/api/v1/logs \
 - Go 1.22+ (for local development)
 - Python 3.11+ (for local development)
 
+## Interview Demo Runbook (Windows)
+
+Use these commands to make the demo stable and repeatable.
+
+### 1. One-command preflight
+
+From the repository root:
+
+```powershell
+.\interview-preflight.ps1
+```
+
+This script:
+- starts the Docker stack,
+- waits for `8080` and `8090` health endpoints,
+- sends a warm-up ingestion request,
+- verifies incidents, full-text search, and semantic search.
+
+### 2. Send demo requests
+
+Open [debug-requests.http](debug-requests.http) and click `Send Request` for:
+- `POST http://localhost:8080/api/v1/logs`
+- `GET http://localhost:8090/api/v1/incidents`
+- `POST http://localhost:8090/api/v1/search`
+- `POST http://localhost:8090/api/v1/search/semantic`
+
+### 3. Watch live logs
+
+```powershell
+.\watch-logs.ps1 ingest
+```
+
+Optional:
+
+```powershell
+.\watch-logs.ps1 normalizer
+.\watch-logs.ps1 aggregator
+.\watch-logs.ps1 all
+```
+
+### 4. Cleanup
+
+```powershell
+cd deploy/docker
+docker compose down -v
+```
+
+## FAQ: Why `accepted` and `count` are different
+
+- `accepted` in ingestion response is per request (how many logs were queued in that call).
+- `count` in incidents response is cumulative current incident state.
+
+Example: one request can return `{"accepted": 2}`, while incidents can show `{"count": 9}` because those incidents include previously processed logs.
+
 ### Quick Start
 ```bash
 cd deploy/docker

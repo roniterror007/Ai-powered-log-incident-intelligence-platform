@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/ronit/log-intel/internal/kafka"
 	"github.com/ronit/log-intel/internal/models"
+	"github.com/ronit/log-intel/internal/normalization"
+	"github.com/ronit/log-intel/internal/search"
 	"github.com/ronit/log-intel/pkg/backpressure"
 )
 
@@ -21,20 +24,26 @@ import (
 //     downstream processing (normalization, AI) happens asynchronously
 //   - On backpressure, returns 429 with Retry-After header
 type Handler struct {
-	producer     *kafka.Producer
-	backpressure *backpressure.Controller
-	rawTopic     string
-	maxBatch     int
-	logger       *zap.Logger
+	producer      *kafka.Producer
+	backpressure  *backpressure.Controller
+	rawTopic      string
+	enrichedTopic string
+	maxBatch      int
+	normalizer    *normalization.Normalizer
+	searchClient  *search.Client
+	logger        *zap.Logger
 }
 
-func NewHandler(producer *kafka.Producer, bp *backpressure.Controller, rawTopic string, maxBatch int, logger *zap.Logger) *Handler {
+func NewHandler(producer *kafka.Producer, bp *backpressure.Controller, rawTopic, enrichedTopic string, maxBatch int, searchClient *search.Client, logger *zap.Logger) *Handler {
 	return &Handler{
-		producer:     producer,
-		backpressure: bp,
-		rawTopic:     rawTopic,
-		maxBatch:     maxBatch,
-		logger:       logger,
+		producer:      producer,
+		backpressure:  bp,
+		rawTopic:      rawTopic,
+		enrichedTopic: enrichedTopic,
+		maxBatch:      maxBatch,
+		normalizer:    normalization.New(),
+		searchClient:  searchClient,
+		logger:        logger,
 	}
 }
 
@@ -80,6 +89,8 @@ func (h *Handler) IngestLogs(c *gin.Context) {
 		}
 		if log.Severity == "" {
 			log.Severity = models.SeverityInfo
+		} else {
+			log.Severity = models.Severity(strings.ToLower(string(log.Severity)))
 		}
 
 		// Publish to Kafka — use service name as key for partition affinity
@@ -90,6 +101,25 @@ func (h *Handler) IngestLogs(c *gin.Context) {
 			)
 			h.backpressure.Release(1)
 			continue
+		}
+
+		// Local pipeline fallback: publish normalized payload directly to enriched topic.
+		normalized := h.normalizer.NormalizeLog(*log)
+		if err := h.producer.PublishJSON(c.Request.Context(), h.enrichedTopic, normalized.Service, &normalized); err != nil {
+			h.logger.Error("failed to publish enriched log",
+				zap.String("log_id", log.ID),
+				zap.Error(err),
+			)
+		}
+
+		if h.searchClient != nil {
+			enriched := models.EnrichedLog{NormalizedLog: normalized}
+			if err := h.searchClient.IndexLog(c.Request.Context(), enriched); err != nil {
+				h.logger.Warn("failed to index log in opensearch",
+					zap.String("log_id", log.ID),
+					zap.Error(err),
+				)
+			}
 		}
 		accepted++
 	}
@@ -119,6 +149,11 @@ func (h *Handler) IngestSingle(c *gin.Context) {
 	if log.Timestamp.IsZero() {
 		log.Timestamp = time.Now().UTC()
 	}
+	if log.Severity == "" {
+		log.Severity = models.SeverityInfo
+	} else {
+		log.Severity = models.Severity(strings.ToLower(string(log.Severity)))
+	}
 
 	if !h.backpressure.Acquire(1) {
 		c.Header("Retry-After", "5")
@@ -130,6 +165,24 @@ func (h *Handler) IngestSingle(c *gin.Context) {
 		h.backpressure.Release(1)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to queue log"})
 		return
+	}
+
+	normalized := h.normalizer.NormalizeLog(log)
+	if err := h.producer.PublishJSON(c.Request.Context(), h.enrichedTopic, normalized.Service, &normalized); err != nil {
+		h.logger.Error("failed to publish enriched log",
+			zap.String("log_id", log.ID),
+			zap.Error(err),
+		)
+	}
+
+	if h.searchClient != nil {
+		enriched := models.EnrichedLog{NormalizedLog: normalized}
+		if err := h.searchClient.IndexLog(c.Request.Context(), enriched); err != nil {
+			h.logger.Warn("failed to index log in opensearch",
+				zap.String("log_id", log.ID),
+				zap.Error(err),
+			)
+		}
 	}
 
 	c.JSON(http.StatusAccepted, models.IngestResponse{Accepted: 1, Status: "queued"})
